@@ -143,18 +143,63 @@ function rates() {
 
 function totals() {
   const current = rates();
-  const active = session.data.debts.filter(debt => remaining(debt));
-  $('total').textContent = active.some(debt => !current[debt.unit]) ? 'Fiyat eksik' :
-    tl(active.reduce((sum, debt) => sum + remaining(debt) * current[debt.unit], 0));
   const quantities = new Map();
-  for (const debt of active) {
-    quantities.set(debt.unit, (quantities.get(debt.unit) || 0) + remaining(debt));
+  for (const debt of session.data.debts) {
+    const left = remaining(debt);
+    if (left) quantities.set(debt.unit, (quantities.get(debt.unit) || 0) + left);
   }
-  $('breakdown').textContent = [...quantities].map(([unit, quantity]) => fmt(quantity) + ' ' + unit).join(' · ');
+  const distribution = [
+    { label: 'Dolar', color: 'usd', units: ['USD'] },
+    { label: 'Euro', color: 'eur', units: ['EUR'] },
+    { label: 'Türk lirası', color: 'try', units: ['TL'] },
+    { label: 'Altın', color: 'gold', units: units.slice(3) }
+  ].map(group => {
+    const balances = group.units.filter(unit => quantities.has(unit));
+    const value = balances.reduce((sum, unit) => sum + quantities.get(unit) * current[unit], 0);
+    return { ...group, balances, value };
+  }).filter(group => group.balances.length);
+  const total = distribution.reduce((sum, group) => sum + group.value, 0);
+  const complete = Number.isFinite(total);
+  $('total').textContent = complete ? tl(total) : 'Fiyat eksik';
+  renderDistribution(distribution, quantities, complete ? total : 0);
   const { manualDate, updated } = session.data;
   $('status').textContent = manualDate ? `Elle girilen fiyatlar · ${manualDate}` :
     market ? `${market.source} · ${market.asOf} (Türkiye saati) · ${priceStatus}` :
       [updated && 'Kayıtlı eski fiyat: ' + updated, priceStatus].filter(Boolean).join(' · ');
+}
+
+function renderDistribution(groups, quantities, total) {
+  const breakdown = $('breakdown');
+  const percentages = new Intl.NumberFormat('tr-TR', {
+    style: 'percent', maximumFractionDigits: 1
+  });
+  breakdown.hidden = !groups.length;
+  breakdown.innerHTML = groups.length ? `
+    <h2>Birimlere göre dağılım</h2>
+    ${total > 0 ? '<div class="debt-chart" aria-hidden="true"></div>' :
+      '<p class="muted">Tüm fiyatlar hazır olduğunda yüzdeler gösterilir.</p>'}
+    <ul>${groups.map(group => {
+      const share = total > 0 ? group.value / total : 0;
+      const percent = share > 0 && share < 0.001 ? '%0,1’den az' : percentages.format(share);
+      const unitsText = group.balances.map(unit => fmt(quantities.get(unit)) + ' ' + unit).join(' · ');
+      return `<li>
+        <span class="debt-swatch share-${group.color}" aria-hidden="true"></span>
+        <span>${group.label}</span>
+        <strong>${Number.isFinite(group.value) ? tl(group.value) : 'Fiyat eksik'}</strong>
+        ${total > 0 ? `<small>${percent}</small>` : ''}
+        <small class="debt-quantities">${unitsText}</small>
+      </li>`;
+    }).join('')}</ul>` : '';
+  if (total <= 0) return;
+  const bar = breakdown.querySelector('.debt-chart');
+  for (const group of groups) {
+    const share = group.value / total;
+    const segment = document.createElement('span');
+    segment.className = 'share-' + group.color;
+    segment.style.flexGrow = share;
+    if (share >= 0.15) segment.textContent = percentages.format(share);
+    bar.append(segment);
+  }
 }
 
 function show(destination) {

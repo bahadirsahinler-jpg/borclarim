@@ -5,3 +5,17 @@ p, h2, article{overflow-wrap:anywhere} nav{margin:14px 0}
 .debt-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .debt-actions .danger{background:#102135}
 #convertFromTL{width:auto;margin:12px 6px 12px 0;accent-color:#e8c77b}
+.debt-overview{background:#0e1c2d;padding:0}
+.debt-overview .total{color:#f2d69a;font-size:clamp(28px,8vw,42px);font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.debt-breakdown{padding:16px;background:#192d43;border-radius:18px}
+.debt-breakdown h2{margin:0 0 14px}
+.debt-chart{display:flex;height:30px;border-radius:8px;overflow:hidden;background:#102135}
+.debt-chart span{display:grid;place-items:center;flex-basis:0;min-width:0;overflow:hidden;color:#0e1c2d;font-size:13px;font-weight:700}
+.share-usd{background:#e8c77b}.share-try{background:#83abc9}.share-gold{background:#dcab7e}.share-eur{background:#a7c6a9}
+.debt-breakdown ul{margin:10px 0 0;padding:0;list-style:none}
+.debt-breakdown li{display:grid;grid-template-columns:10px minmax(0,1fr) auto auto;align-items:center;gap:3px 8px;padding:9px 0;font-variant-numeric:tabular-nums}
+.debt-breakdown li+li{border-top:1px solid #40536a}
+.debt-breakdown li strong{color:#fff;text-align:right}
+.debt-breakdown li>small:not(.debt-quantities){text-align:right}
+.debt-swatch{width:9px;height:9px;border-radius:3px}
+.debt-quantities{grid-column:2/-1;overflow-wrap:anywhere}
