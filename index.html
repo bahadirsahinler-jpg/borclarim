@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#14283e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="referrer" content="no-referrer">
@@ -15,7 +15,10 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <h1>Borçlarım</h1>
+  <header class="app-header">
+    <h1 class="brand"><span class="brand-mark" aria-hidden="true">₺</span>Borçlarım</h1>
+    <button type="button" id="lock" hidden>Kilitle</button>
+  </header>
   <section id="login">
     <h2 id="loginTitle">Kasa</h2>
     <form id="loginForm">
@@ -26,21 +29,22 @@
     <p id="loginStatus" role="status"></p>
   </section>
   <div id="account" hidden>
-    <section class="debt-overview">
+    <section id="overview" class="debt-overview">
       <small>Toplam kalan borç</small>
       <div class="total" id="total">—</div>
       <div id="breakdown" class="debt-breakdown"></div>
       <p class="muted" id="status" role="status"></p>
     </section>
-    <nav aria-label="Uygulama">
-      <button data-page="debts">Kişiler</button>
-      <button data-page="add">+ Borç</button>
-      <button data-page="rates">Fiyatlar ve yedek</button>
-      <button data-page="archive">Arşiv</button>
-      <button id="lock">Kilitle</button>
-    </nav>
     <p id="message" role="status"></p>
-    <main id="main"></main>
+    <main id="main" hidden></main>
+    <nav class="app-nav" aria-label="Uygulama">
+      <button type="button" data-page="home"><span aria-hidden="true">⌂</span>Özet</button>
+      <button type="button" data-page="debts"><span aria-hidden="true">♙</span>Kişiler</button>
+      <button type="button" data-page="add"><span aria-hidden="true">＋</span>Borç</button>
+      <button type="button" data-page="rates"><span class="rates-icon" aria-hidden="true"></span>Fiyatlar</button>
+      <button type="button" data-page="archive"><span aria-hidden="true">▤</span>Arşiv</button>
+      <button type="button" data-page="backup"><span aria-hidden="true">⇩</span>Yedekler</button>
+    </nav>
   </div>
 </body>
 </html>

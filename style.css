@@ -19,3 +19,15 @@ p, h2, article{overflow-wrap:anywhere} nav{margin:14px 0}
 .debt-breakdown li>small:not(.debt-quantities){text-align:right}
 .debt-swatch{width:9px;height:9px;border-radius:3px}
 .debt-quantities{grid-column:2/-1;overflow-wrap:anywhere}
+body{padding-top:max(24px,env(safe-area-inset-top));padding-left:max(20px,env(safe-area-inset-left));padding-right:max(20px,env(safe-area-inset-right))}
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:24px}
+.brand{display:flex;align-items:center;gap:11px;margin:0;font-size:clamp(25px,8vw,36px);letter-spacing:-.045em}
+.brand-mark{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;flex:none;background:linear-gradient(145deg,#f6dca0,#ceaa59);color:#14283e;font-family:Georgia,serif;font-size:29px;box-shadow:inset 0 0 0 4px #ffffff24}
+#lock{padding:8px 10px;background:transparent;color:#e8c77b;font-size:13px}
+#account{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+#message:empty{display:none}
+.app-nav{position:fixed;z-index:1;bottom:0;left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;width:min(100%,560px);margin:0;padding:5px 4px calc(5px + env(safe-area-inset-bottom));border-top:1px solid #40536a;background:#102135;box-shadow:0 -8px 24px #07132166}
+.app-nav button{display:grid;justify-items:center;align-content:center;gap:4px;min-height:55px;padding:4px 0;border:0;background:transparent;color:#cbd5e1;font-size:12px;font-weight:600}
+.app-nav button[aria-current="page"]{background:#26384b;color:#f2d69a}
+.app-nav button span{display:grid;place-items:center;height:21px;color:#e8c77b;font-size:22px;line-height:1}
+.app-nav .rates-icon{display:block;width:17px;background:linear-gradient(currentColor,currentColor) left bottom/3px 8px no-repeat,linear-gradient(currentColor,currentColor) center bottom/3px 13px no-repeat,linear-gradient(currentColor,currentColor) right bottom/3px 18px no-repeat}

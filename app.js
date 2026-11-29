@@ -19,7 +19,7 @@ const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.te
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 const empty = () => ({ debts: [], rates: { TL: 1 } });
 let session;
-let page = 'debts';
+let page = 'home';
 let market;
 let priceStatus = 'Fiyat bekleniyor';
 let refreshing = false;
@@ -45,6 +45,7 @@ function loginView(message = '') {
   const exists = localStorage.getItem(vault.vaultKey) !== null;
   $('login').hidden = false;
   $('account').hidden = true;
+  $('lock').hidden = true;
   $('main').replaceChildren();
   for (const id of ['total', 'breakdown', 'status', 'message']) $(id).textContent = '';
   const form = $('loginForm');
@@ -103,7 +104,9 @@ $('loginForm').onsubmit = async event => {
     $('account').hidden = false;
     $('login').hidden = true;
     resetIdle();
-    show('debts');
+    $('lock').hidden = false;
+    show('home');
+    window.scrollTo(0, 0);
     refreshRates();
   } catch (error) {
     $('loginStatus').textContent = error.name === 'OperationError'
@@ -166,6 +169,7 @@ function totals() {
   $('status').textContent = manualDate ? `Elle girilen fiyatlar · ${manualDate}` :
     market ? `${market.source} · ${market.asOf} (Türkiye saati) · ${priceStatus}` :
       [updated && 'Kayıtlı eski fiyat: ' + updated, priceStatus].filter(Boolean).join(' · ');
+  if ($('ratesStatus')) $('ratesStatus').textContent = $('status').textContent;
 }
 
 function renderDistribution(groups, quantities, total) {
@@ -206,7 +210,18 @@ function show(destination) {
   if (!session) return;
   page = destination;
   $('message').textContent = '';
+  $('overview').hidden = page !== 'home';
+  $('main').hidden = page === 'home';
+  for (const button of document.querySelectorAll('[data-page]')) {
+    if (button.dataset.page === page) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
   totals();
+  if (page === 'home') {
+    $('main').replaceChildren();
+    return;
+  }
+  if (page === 'backup') return showBackup();
   if (page === 'add') return debtForm();
   if (page === 'rates') return showRates();
   const debts = session.data.debts.filter(debt => page === 'archive' ? !remaining(debt) : remaining(debt));
@@ -400,19 +415,13 @@ function pay(debt) {
 function showRates() {
   const current = rates();
   $('main').innerHTML = `<section><h2>Satış fiyatları</h2>
+    <p id="ratesStatus" class="muted" role="status"></p>
     <button id="refresh">Otomatik fiyatları yenile</button>
     <p><a href="https://api.gramhane.com/" target="_blank" rel="noopener noreferrer">Kaynak: Gramhane</a> ·
     <a href="https://gramhane.com/arsiv" target="_blank" rel="noopener noreferrer">Geçmiş fiyat arşivi</a></p>
     <form id="rateform">${units.slice(1).map(unit => `<label>${unit} (TL)${numberInput(unit, false)}</label>`).join('')}
-    <button>Elle girilen fiyatları kaydet</button></form></section>
-    <section><h2>Şifreli yedekleme</h2>
-    <p class="muted">İndirilen dosyayı açmak için yedeği aldığınız andaki kasa parolası gerekir.</p>
-    <button id="backup">Şifreli yedek indir</button>
-    <form id="restoreForm">
-      <label>Yedek dosyası<input type="file" name="file" accept=".json,application/json" required></label>
-      <label>Yedek parolası<input type="password" name="password" autocomplete="off" required></label>
-      <button>Yedekteki kayıtları ekle</button>
-    </form></section>`;
+    <button>Elle girilen fiyatları kaydet</button></form></section>`;
+  $('ratesStatus').textContent = $('status').textContent;
   const form = $('rateform');
   for (const unit of units.slice(1)) form.elements[unit].value = current[unit] || '';
   form.onsubmit = event => {
@@ -433,6 +442,17 @@ function showRates() {
       else if (session) show('rates');
     }
   };
+}
+
+function showBackup() {
+  $('main').innerHTML = `<section><h2>Şifreli yedekleme</h2>
+    <p class="muted">İndirilen dosyayı açmak için yedeği aldığınız andaki kasa parolası gerekir.</p>
+    <button id="backup">Şifreli yedek indir</button>
+    <form id="restoreForm">
+      <label>Yedek dosyası<input type="file" name="file" accept=".json,application/json" required></label>
+      <label>Yedek parolası<input type="password" name="password" autocomplete="off" required></label>
+      <button>Yedekteki kayıtları ekle</button>
+    </form></section>`;
   $('backup').onclick = backup;
   $('restoreForm').onsubmit = restore;
 }
@@ -481,7 +501,7 @@ async function restore(event) {
         }
         if (debt.payments.length > existing.payments.length) data.debts[index] = debt;
       }
-    }, 'debts', 'Yedek işlendi. Mevcut kayıtlar korundu.');
+    }, 'backup', 'Yedek işlendi. Mevcut kayıtlar korundu.');
   } catch {
     if (session === current) $('message').textContent = 'Yedek açılamadı. Parolayı ve dosyayı kontrol edin.';
   } finally {
@@ -529,7 +549,12 @@ try {
   const cached = JSON.parse(localStorage.getItem('borclarim-public-prices'));
   if (cached && validRates(cached.rates) && cached.history) market = cached;
 } catch {}
-for (const button of document.querySelectorAll('[data-page]')) button.onclick = () => show(button.dataset.page);
+for (const button of document.querySelectorAll('[data-page]')) {
+  button.onclick = () => {
+    show(button.dataset.page);
+    window.scrollTo(0, 0);
+  };
+}
 $('lock').onclick = () => lock();
 document.addEventListener('pointerdown', resetIdle);
 document.addEventListener('keydown', resetIdle);
