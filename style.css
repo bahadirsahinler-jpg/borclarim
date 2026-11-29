@@ -31,3 +31,19 @@ body{padding-top:max(24px,env(safe-area-inset-top));padding-left:max(20px,env(sa
 .app-nav button[aria-current="page"]{background:#26384b;color:#f2d69a}
 .app-nav button span{display:grid;place-items:center;height:21px;color:#e8c77b;font-size:22px;line-height:1}
 .app-nav .rates-icon{display:block;width:17px;background:linear-gradient(currentColor,currentColor) left bottom/3px 8px no-repeat,linear-gradient(currentColor,currentColor) center bottom/3px 13px no-repeat,linear-gradient(currentColor,currentColor) right bottom/3px 18px no-repeat}
+.overview-quote {
+  margin: 24px 0 0;
+  padding: clamp(18px, 6vw, 28px);
+  border: 1px solid #8b7347;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #192d43, #102135);
+  color: #f2d69a;
+  text-align: center;
+  font: 600 clamp(14px, 3.8vw, 17px)/1.65 Georgia, "Times New Roman", serif;
+  letter-spacing: .045em;
+}
+.overview-quote p {
+  max-width: 35ch;
+  margin: 0 auto;
+  text-wrap: balance;
+}
