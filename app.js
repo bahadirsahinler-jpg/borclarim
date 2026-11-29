@@ -25,6 +25,7 @@ let priceStatus = 'Fiyat bekleniyor';
 let refreshing = false;
 let saving = false;
 let idleTimer;
+let idleDeadline;
 
 function validate(data) {
   if (!Array.isArray(data?.debts) || !data.rates || typeof data.rates !== 'object' ||
@@ -66,7 +67,9 @@ function lock(message) {
 function resetIdle() {
   if (!session) return;
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => lock(), 5 * 60 * 1000);
+  const delay = 5 * 60 * 1000;
+  idleDeadline = Date.now() + delay;
+  idleTimer = setTimeout(() => lock(), delay);
 }
 
 $('loginForm').onsubmit = async event => {
@@ -312,7 +315,8 @@ function showRates() {
     });
   };
   $('refresh').onclick = async () => {
-    if (await refreshRates()) {
+    const currentSession = session;
+    if (await refreshRates() && session === currentSession && page === 'rates') {
       if (session?.data.manualDate) await save(data => { delete data.manualDate; }, 'rates', 'Otomatik fiyatlar etkin.');
       else if (session) show('rates');
     }
@@ -345,15 +349,27 @@ async function restore(event) {
     const restored = validate((await vault.decrypt(JSON.parse(await file.text()), password)).data);
     if (session !== current) return;
     await save(data => {
-      const known = new Set(data.debts.map(debt => JSON.stringify(debt)));
-      for (const debt of restored.debts) {
-        const record = JSON.stringify(debt);
-        if (!known.has(record)) {
-          data.debts.push(debt);
-          known.add(record);
-        }
+      for (const unit of units) {
+        if (!data.rates[unit] && restored.rates[unit]) data.rates[unit] = restored.rates[unit];
       }
-    }, 'debts', 'Yedekteki kayıtlar eklendi. Mevcut kayıtlar korundu.');
+      for (const debt of restored.debts) {
+        const index = data.debts.findIndex(record => record.id === debt.id);
+        if (index === -1) {
+          data.debts.push(debt);
+          continue;
+        }
+        const existing = data.debts[index];
+        const sameDebt = ['person', 'unit', 'amount', 'initial', 'date', 'note']
+          .every(field => existing[field] === debt[field]);
+        const sharedPayments = Math.min(existing.payments.length, debt.payments.length);
+        const sameHistory = existing.payments.slice(0, sharedPayments)
+          .every((payment, i) => JSON.stringify(payment) === JSON.stringify(debt.payments[i]));
+        if (!sameDebt || !sameHistory) {
+          throw new Error('Yedekte aynı borca ait farklı bir kayıt var. Mevcut kayıtlar korundu.');
+        }
+        if (debt.payments.length > existing.payments.length) data.debts[index] = debt;
+      }
+    }, 'debts', 'Yedek işlendi. Mevcut kayıtlar korundu.');
   } catch {
     if (session === current) $('message').textContent = 'Yedek açılamadı. Parolayı ve dosyayı kontrol edin.';
   } finally {
@@ -406,8 +422,9 @@ $('lock').onclick = () => lock();
 document.addEventListener('pointerdown', resetIdle);
 document.addEventListener('keydown', resetIdle);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && session) lock();
-  else if (session) refreshRates();
+  if (!session || document.hidden) return;
+  if (Date.now() >= idleDeadline) lock();
+  else refreshRates();
 });
 window.addEventListener('pagehide', () => { if (session) lock(); });
 window.addEventListener('storage', event => {
