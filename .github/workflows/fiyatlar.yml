@@ -1,0 +1,32 @@
+name: Altin ve Doviz Fiyatlari
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  fiyatlar:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare site
+        run: |
+          mkdir -p site
+          cp index.html manifest.json sw.js icon.png site/
+          curl --fail --retry 2 --max-time 30 https://api.gramhane.com/v1/prices.json -o site/fiyatlar.json
+          python -c 'import json; j=json.load(open("site/fiyatlar.json")); assert j["meta"]["status"]=="success" and j["meta"]["tarih"]; assert all(float(j[g][k]["satis"])>0 for g,k in [("kurlar","USD"),("kurlar","EUR"),("kurlar","ALTIN"),("ziynet_ve_diger","Çeyrek (Yeni)"),("ziynet_ve_diger","Yarım (Yeni)"),("ziynet_ve_diger","Ziynet Lira (Yeni)"),("ziynet_ve_diger","Cumhuriyet"),("ziynet_ve_diger","22 Ayar Bilezik")])'
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
