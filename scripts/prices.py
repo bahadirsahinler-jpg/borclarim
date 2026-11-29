@@ -6,6 +6,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 SOURCE = "Gramhane"
+SEED_PATH = Path(__file__).with_name("gramhane-history.json")
 KEYS = {
     "USD": ("kurlar", "USD"),
     "EUR": ("kurlar", "EUR"),
@@ -29,15 +30,25 @@ def parse_time(value):
     return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
 
 
+def valid_history(history):
+    return all(date.fromisoformat(day).isoformat() == day and valid_rates(rates)
+               for day, rates in history.items())
+
+
 def build(feed_path, previous_path):
+    # Gramhane's published historical sale prices for the month before launch.
+    history = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    if not valid_history(history):
+        raise ValueError("Invalid historical seed")
     previous = None
     if previous_path.exists():
         previous = json.loads(previous_path.read_text())
         if (previous["source"] != SOURCE or not valid_rates(previous["rates"])
-                or not all(date.fromisoformat(day).isoformat() == day and valid_rates(rates)
-                           for day, rates in previous["history"].items())):
+                or not valid_history(previous["history"])):
             raise ValueError("Invalid previously published prices")
         parse_time(previous["asOf"])
+        history.update(previous["history"])
+        previous["history"] = history
 
     try:
         feed = json.loads(feed_path.read_text())
@@ -60,7 +71,6 @@ def build(feed_path, previous_path):
         print("::warning::Price feed timestamp went backwards", file=sys.stderr)
         return previous
 
-    history = dict(previous["history"]) if previous else {}
     history[timestamp.date().isoformat()] = rates
     return {"source": SOURCE, "asOf": as_of, "rates": rates, "history": history}
 

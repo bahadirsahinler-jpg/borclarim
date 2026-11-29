@@ -290,7 +290,8 @@ function showRates() {
   const current = rates();
   $('main').innerHTML = `<section><h2>Satış fiyatları</h2>
     <button id="refresh">Otomatik fiyatları yenile</button>
-    <p><a href="https://api.gramhane.com/" target="_blank" rel="noopener noreferrer">Kaynak: Gramhane</a></p>
+    <p><a href="https://api.gramhane.com/" target="_blank" rel="noopener noreferrer">Kaynak: Gramhane</a> ·
+    <a href="https://gramhane.com/arsiv" target="_blank" rel="noopener noreferrer">Geçmiş fiyat arşivi</a></p>
     <form id="rateform">${units.slice(1).map(unit => `<label>${unit} (TL)${numberInput(unit, false)}</label>`).join('')}
     <button>Elle girilen fiyatları kaydet</button></form></section>
     <section><h2>Şifreli yedekleme</h2>
