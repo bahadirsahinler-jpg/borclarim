@@ -1,0 +1,420 @@
+const units = ['TL', 'USD', 'EUR', 'Gram altın', 'Çeyrek altın', 'Yarım altın', 'Tam altın',
+  'Cumhuriyet altını', '22 ayar bilezik (gram)'];
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = value => value.toLocaleString('tr-TR', { maximumFractionDigits: 8 });
+const tl = value => Number.isFinite(value) ? value.toLocaleString('tr-TR', {
+  style: 'currency', currency: 'TRY'
+}) : '—';
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+const options = () => units.map(unit => `<option>${unit}</option>`).join('');
+const positive = n => Number.isFinite(n) && n > 0;
+const epsilon = 1e-8;
+const remaining = debt => {
+  const amount = debt.amount - debt.payments.reduce((sum, payment) => sum + payment.deduct, 0);
+  return amount <= epsilon ? 0 : amount;
+};
+const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const empty = () => ({ debts: [], rates: { TL: 1 } });
+let session;
+let page = 'debts';
+let market;
+let priceStatus = 'Fiyat bekleniyor';
+let refreshing = false;
+let saving = false;
+let idleTimer;
+
+function validate(data) {
+  if (!Array.isArray(data?.debts) || !data.rates || typeof data.rates !== 'object' ||
+      !data.debts.every(debt => typeof debt?.id === 'string' && typeof debt.person === 'string' &&
+        units.includes(debt.unit) && positive(debt.amount) && positive(debt.initial) &&
+        Array.isArray(debt.payments) && debt.payments.every(payment =>
+          units.includes(payment?.unit) && positive(payment.amount) && positive(payment.deduct)))) {
+    throw new Error('Kayıt biçimi geçersiz.');
+  }
+  data.rates = Object.fromEntries(units.filter(unit => positive(data.rates[unit]))
+    .map(unit => [unit, data.rates[unit]]));
+  data.rates.TL = 1;
+  return data;
+}
+
+function loginView(message = '') {
+  const exists = localStorage.getItem(vault.vaultKey) !== null;
+  $('login').hidden = false;
+  $('account').hidden = true;
+  $('main').replaceChildren();
+  for (const id of ['total', 'breakdown', 'status', 'message']) $(id).textContent = '';
+  const form = $('loginForm');
+  form.reset();
+  form.elements.password.autocomplete = exists ? 'current-password' : 'new-password';
+  $('confirmLabel').hidden = exists;
+  form.elements.confirmation.required = !exists;
+  $('loginTitle').textContent = exists ? 'Kasanın kilidini aç' : 'Kasa parolası oluştur';
+  $('loginButton').textContent = exists ? 'Giriş yap' : 'Kasa oluştur';
+  $('loginStatus').textContent = message || (exists ? '' :
+    'En az 12 karakter kullanın. Bu tarayıcıdaki eski kayıtlar kasaya aktarılır.');
+}
+
+function lock(message) {
+  session = undefined;
+  clearTimeout(idleTimer);
+  loginView(message);
+}
+
+function resetIdle() {
+  if (!session) return;
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => lock(), 5 * 60 * 1000);
+}
+
+$('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  $('loginButton').disabled = true;
+  $('loginStatus').textContent = '';
+  try {
+    const password = form.elements.password.value;
+    let previous = localStorage.getItem(vault.vaultKey);
+    let opened;
+    if (previous !== null) {
+      opened = await vault.decrypt(JSON.parse(previous), password);
+      validate(opened.data);
+    } else {
+      if (password.length < 12 || password !== form.elements.confirmation.value) {
+        $('loginStatus').textContent = 'En az 12 karakter girin ve aynı parolayı doğrulayın.';
+        return;
+      }
+      const legacy = localStorage.getItem(vault.legacyKey);
+      const data = validate(legacy === null ? empty() : JSON.parse(legacy));
+      const salt = vault.random(16);
+      const key = await vault.derive(password, salt, 2);
+      const encrypted = await vault.encrypt(data, key, salt);
+      validate((await vault.decrypt(encrypted, password)).data);
+      previous = await vault.write(null, encrypted, legacy);
+      opened = { data, salt, key };
+    }
+    form.reset();
+    session = { ...opened, previous };
+    $('account').hidden = false;
+    $('login').hidden = true;
+    resetIdle();
+    show('debts');
+    refreshRates();
+  } catch (error) {
+    $('loginStatus').textContent = error.name === 'OperationError'
+      ? 'Parola hatalı veya şifreli kayıt hasarlı.' : 'Kasa açılamadı. ' + error.message;
+  } finally {
+    $('loginButton').disabled = false;
+  }
+};
+
+async function save(change, destination = page, message = 'Kaydedildi.') {
+  if (saving || !session) return;
+  const current = session;
+  saving = true;
+  try {
+    const data = JSON.parse(JSON.stringify(current.data));
+    change(data);
+    const encrypted = await vault.encrypt(data, current.key, current.salt);
+    if (session !== current) return;
+    current.previous = await vault.write(current.previous, encrypted);
+    current.data = data;
+    if (session === current) {
+      show(destination);
+      $('message').textContent = message;
+    }
+  } catch (error) {
+    if (session === current) $('message').textContent = 'Kaydedilemedi. ' + error.message;
+  } finally {
+    saving = false;
+  }
+}
+
+function rates() {
+  const data = session.data;
+  if (data.manualDate) return data.rates;
+  return market?.rates || data.rates;
+}
+
+function totals() {
+  const current = rates();
+  const active = session.data.debts.filter(debt => remaining(debt));
+  $('total').textContent = active.some(debt => !current[debt.unit]) ? 'Fiyat eksik' :
+    tl(active.reduce((sum, debt) => sum + remaining(debt) * current[debt.unit], 0));
+  const quantities = new Map();
+  for (const debt of active) {
+    quantities.set(debt.unit, (quantities.get(debt.unit) || 0) + remaining(debt));
+  }
+  $('breakdown').textContent = [...quantities].map(([unit, quantity]) => fmt(quantity) + ' ' + unit).join(' · ');
+  const { manualDate, updated } = session.data;
+  $('status').textContent = manualDate ? `Elle girilen fiyatlar · ${manualDate}` :
+    market ? `${market.source} · ${market.asOf} (Türkiye saati) · ${priceStatus}` :
+      [updated && 'Kayıtlı eski fiyat: ' + updated, priceStatus].filter(Boolean).join(' · ');
+}
+
+function show(destination) {
+  if (!session) return;
+  page = destination;
+  $('message').textContent = '';
+  totals();
+  if (page === 'add') return addDebt();
+  if (page === 'rates') return showRates();
+  const debts = session.data.debts.filter(debt => page === 'archive' ? !remaining(debt) : remaining(debt));
+  const current = rates();
+  $('main').innerHTML = debts.length ? '' : '<section>Henüz kayıt yok.</section>';
+  for (const person of new Set(debts.map(debt => debt.person))) {
+    const group = debts.filter(debt => debt.person === person);
+    const section = document.createElement('section');
+    const total = group.reduce((sum, debt) => sum + (remaining(debt) ? remaining(debt) * current[debt.unit] : 0), 0);
+    section.innerHTML = `<h2>${esc(person)}</h2><strong>${tl(total)}</strong>`;
+    for (const debt of group) {
+      const left = remaining(debt);
+      const value = left ? left * current[debt.unit] : 0;
+      const article = document.createElement('article');
+      article.innerHTML = `<b>${fmt(left)} ${esc(debt.unit)}</b>
+        <p class="muted">${esc(debt.date)} · İlk miktar: ${fmt(debt.amount)} · ${esc(debt.note)}</p>
+        <p>İlk değer: ${tl(debt.amount * debt.initial)}</p>
+        <p>Güncel kalan değer: ${tl(value)}</p>
+        <p>Kalan borçtaki fiyat farkı: ${tl(value - left * debt.initial)}</p>
+        ${left ? '<button>Ödeme ekle</button>' : ''}
+        <details><summary>Ödeme geçmişi</summary>
+        ${debt.payments.map(payment => `<p>${esc(payment.date)}: ${fmt(payment.amount)} ${esc(payment.unit)}
+          → ${fmt(payment.deduct)} ${esc(debt.unit)}
+          <br><small>İşlem fiyatları: ${tl(payment.fromRate)} / ${tl(payment.toRate)}</small></p>`).join('') || 'Ödeme yok'}
+        </details>`;
+      const button = article.querySelector('button');
+      if (button) button.onclick = () => pay(debt);
+      section.append(article);
+    }
+    $('main').append(section);
+  }
+}
+
+const numberInput = (name, required = true) =>
+  `<input name="${name}" inputmode="decimal" type="number" min="0.000001" step="any" ${required ? 'required' : ''}>`;
+const dateInput = () => `<input name="date" type="date" value="${today()}" max="${today()}" required>`;
+
+function datedRate(unit, date) {
+  if (unit === 'TL') return 1;
+  if (date === today()) return rates()[unit];
+  return market?.history[date]?.[unit];
+}
+
+function bindPrices(form, fields, sameUnit = () => false) {
+  function update() {
+    for (const [name, getUnit] of fields) {
+      const input = form.elements[name];
+      const unit = getUnit();
+      input.value = datedRate(unit, form.elements.date.value) || '';
+      input.readOnly = unit === 'TL';
+      input.required = !sameUnit();
+    }
+    form.querySelector('.quoteHint').textContent = sameUnit() ?
+      'Aynı birimde ödeme doğrudan kalan miktardan düşer.' :
+      'Geçmiş fiyat arşivde varsa otomatik dolar. Boş fiyatı elle girebilirsiniz.';
+  }
+  form.elements.date.addEventListener('change', update);
+  form.elements.unit.addEventListener('change', update);
+  update();
+}
+
+function addDebt() {
+  $('main').innerHTML = `<section><h2>Yeni borç</h2><form id="addform">
+    <label>Kişi adı<input name="person" required list="people"></label>
+    <datalist id="people">${[...new Set(session.data.debts.map(debt => debt.person))]
+      .map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>
+    <label>Para birimi<select name="unit">${options()}</select></label>
+    <label>Miktar${numberInput('amount')}</label>
+    <label>Borç tarihi${dateInput()}</label>
+    <label>O tarihte birim satış fiyatı (TL)${numberInput('initial')}</label>
+    <p class="muted quoteHint"></p>
+    <label>Not<input name="note"></label><button>Kaydet</button></form></section>`;
+  const form = $('addform');
+  bindPrices(form, [['initial', () => form.elements.unit.value]]);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const person = f.person.trim();
+    const amount = Number(f.amount);
+    const initial = f.unit === 'TL' ? 1 : Number(f.initial);
+    if (!person || !validDate(f.date) || !positive(amount) || !positive(initial) || !positive(amount * initial)) {
+      $('message').textContent = 'Kişi adını, tarihi, miktarı ve fiyatı kontrol edin.';
+      return;
+    }
+    save(data => data.debts.push({ ...f, person, amount, initial, id: crypto.randomUUID(), payments: [] }), 'debts');
+  };
+}
+
+function pay(debt) {
+  $('main').innerHTML = `<section><h2>Ödeme · ${esc(debt.person)}</h2>
+    <p>Kalan: ${fmt(remaining(debt))} ${esc(debt.unit)}</p><form id="payform">
+    <label>Tarih${dateInput()}</label><label>Ödeme birimi<select name="unit">${options()}</select></label>
+    <label>Miktar${numberInput('amount')}</label>
+    <label>Ödeme biriminin işlem günü satış fiyatı (TL)${numberInput('fromRate')}</label>
+    <label>Borç biriminin işlem günü satış fiyatı (TL)${numberInput('toRate')}</label>
+    <p class="muted quoteHint"></p><button>Ödemeyi kaydet</button></form></section>`;
+  const form = $('payform');
+  form.elements.unit.value = debt.unit;
+  const sameUnit = () => form.elements.unit.value === debt.unit;
+  bindPrices(form, [['fromRate', () => form.elements.unit.value], ['toRate', () => debt.unit]], sameUnit);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const amount = Number(f.amount);
+    const fromRate = f.unit === 'TL' ? 1 : Number(f.fromRate) || null;
+    const toRate = debt.unit === 'TL' ? 1 : Number(f.toRate) || null;
+    const deduct = sameUnit() ? amount : amount * fromRate / toRate;
+    const left = remaining(debt);
+    if (!validDate(f.date) || (validDate(debt.date) && f.date < debt.date) || !positive(deduct) ||
+        (!sameUnit() && (!positive(fromRate) || !positive(toRate)))) {
+      $('message').textContent = 'Ödeme tarihini, miktarı ve işlem fiyatlarını kontrol edin.';
+      return;
+    }
+    if (deduct > left + epsilon) {
+      $('message').textContent = 'Ödeme kalan borcu aşıyor.';
+      return;
+    }
+    save(data => {
+      const record = data.debts[session.data.debts.indexOf(debt)];
+      record.payments.push({ ...f, amount, fromRate, toRate, deduct: Math.min(deduct, left) });
+    }, deduct >= left - epsilon ? 'archive' : 'debts');
+  };
+}
+
+function showRates() {
+  const current = rates();
+  $('main').innerHTML = `<section><h2>Satış fiyatları</h2>
+    <button id="refresh">Otomatik fiyatları yenile</button>
+    <p><a href="https://api.gramhane.com/" target="_blank" rel="noopener noreferrer">Kaynak: Gramhane</a></p>
+    <form id="rateform">${units.slice(1).map(unit => `<label>${unit} (TL)${numberInput(unit, false)}</label>`).join('')}
+    <button>Elle girilen fiyatları kaydet</button></form></section>
+    <section><h2>Şifreli yedekleme</h2>
+    <p class="muted">İndirilen dosyayı açmak için yedeği aldığınız andaki kasa parolası gerekir.</p>
+    <button id="backup">Şifreli yedek indir</button>
+    <form id="restoreForm">
+      <label>Yedek dosyası<input type="file" name="file" accept=".json,application/json" required></label>
+      <label>Yedek parolası<input type="password" name="password" autocomplete="off" required></label>
+      <button>Yedekteki kayıtları ekle</button>
+    </form></section>`;
+  const form = $('rateform');
+  for (const unit of units.slice(1)) form.elements[unit].value = current[unit] || '';
+  form.onsubmit = event => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    save(data => {
+      data.rates = { TL: 1 };
+      for (const [unit, value] of Object.entries(values)) {
+        if (positive(Number(value))) data.rates[unit] = Number(value);
+      }
+      data.manualDate = today();
+    });
+  };
+  $('refresh').onclick = async () => {
+    if (await refreshRates()) {
+      if (session?.data.manualDate) await save(data => { delete data.manualDate; }, 'rates', 'Otomatik fiyatlar etkin.');
+      else if (session) show('rates');
+    }
+  };
+  $('backup').onclick = backup;
+  $('restoreForm').onsubmit = restore;
+}
+
+function backup() {
+  const url = URL.createObjectURL(new Blob([session.previous], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'borclarim-sifreli.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function restore(event) {
+  event.preventDefault();
+  const current = session;
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    const file = form.elements.file.files[0];
+    const password = form.elements.password.value;
+    form.elements.password.value = '';
+    const restored = validate((await vault.decrypt(JSON.parse(await file.text()), password)).data);
+    if (session !== current) return;
+    await save(data => {
+      const known = new Set(data.debts.map(debt => JSON.stringify(debt)));
+      for (const debt of restored.debts) {
+        const record = JSON.stringify(debt);
+        if (!known.has(record)) {
+          data.debts.push(debt);
+          known.add(record);
+        }
+      }
+    }, 'debts', 'Yedekteki kayıtlar eklendi. Mevcut kayıtlar korundu.');
+  } catch {
+    if (session === current) $('message').textContent = 'Yedek açılamadı. Parolayı ve dosyayı kontrol edin.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function validRates(value) {
+  return value?.TL === 1 && units.every(unit => positive(value[unit]));
+}
+
+async function refreshRates() {
+  if (refreshing) return false;
+  refreshing = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch('./fiyatlar.json', { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const value = await response.json();
+    if (!validRates(value.rates) || !validDate(value.asOf?.slice(0, 10)) ||
+        value.source !== 'Gramhane' || !value.history ||
+        !Object.entries(value.history).every(([date, rates]) => validDate(date) && validRates(rates))) {
+      throw new Error('Geçersiz fiyat dosyası');
+    }
+    market = value;
+    try { localStorage.setItem('borclarim-public-prices', JSON.stringify(market)); } catch {}
+    const age = Date.now() - Date.parse(value.asOf.replace(' ', 'T') + '+03:00');
+    priceStatus = age > 36 * 3600000 ? 'Son fiyat 36 saatten eski' : 'Son yayımlanan satış fiyatları';
+    return true;
+  } catch {
+    priceStatus = 'Fiyatlar yenilenemedi. Varsa son kayıtlı fiyatlar gösteriliyor.';
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    refreshing = false;
+    if (session) {
+      totals();
+      if (!$('main').querySelector('form')) show(page);
+    }
+  }
+}
+
+try {
+  const cached = JSON.parse(localStorage.getItem('borclarim-public-prices'));
+  if (cached && validRates(cached.rates) && cached.history) market = cached;
+} catch {}
+for (const button of document.querySelectorAll('[data-page]')) button.onclick = () => show(button.dataset.page);
+$('lock').onclick = () => lock();
+document.addEventListener('pointerdown', resetIdle);
+document.addEventListener('keydown', resetIdle);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && session) lock();
+  else if (session) refreshRates();
+});
+window.addEventListener('pagehide', () => { if (session) lock(); });
+window.addEventListener('storage', event => {
+  if (session && (event.key === vault.vaultKey || event.key === null)) {
+    lock('Kayıt başka bir sekmede değişti. Kasayı yeniden açın.');
+  }
+});
+loginView();
+setInterval(() => { if (session && !document.hidden) refreshRates(); }, 5 * 60000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

@@ -1,0 +1,4 @@
+*{box-sizing:border-box}body{font:16px -apple-system,BlinkMacSystemFont,sans-serif;background:#0e1c2d;color:#fff;margin:auto;max-width:560px;padding:24px}h1{font-size:28px}h2{font-size:19px}section,article{background:#192d43;border-radius:18px;padding:18px;margin:14px 0}small{color:#b5c5d5}strong{color:#e8c77b}button,input,select{font:inherit;border-radius:10px;padding:12px;border:1px solid #40536a}button{background:#e8c77b;color:#14283e;font-weight:700;cursor:pointer}input,select{background:#102135;color:white;width:100%;margin:5px 0 12px}label{display:block;color:#cbd5e1}nav{display:flex;gap:8px;flex-wrap:wrap}nav button{flex:1}summary{cursor:pointer} .total{font-size:32px;margin:10px 0} .muted{color:#b5c5d5;font-size:13px} .danger{color:#ffb4b4}
+[hidden]{display:none!important}
+button{min-height:44px} button:disabled{opacity:.6} a{color:#e8c77b}
+p, h2, article{overflow-wrap:anywhere} nav{margin:14px 0}

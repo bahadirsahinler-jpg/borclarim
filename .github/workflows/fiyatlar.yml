@@ -17,16 +17,31 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare site
+      - uses: actions/configure-pages@v5
+        id: pages
+      - name: Prepare site and price archive
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           mkdir -p site
-          cp index.html manifest.json sw.js icon.png site/
-          curl --fail --retry 2 --max-time 30 https://api.gramhane.com/v1/prices.json -o site/fiyatlar.json
-          python -c 'import json; j=json.load(open("site/fiyatlar.json")); assert j["meta"]["status"]=="success" and j["meta"]["tarih"]; assert all(float(j[g][k]["satis"])>0 for g,k in [("kurlar","USD"),("kurlar","EUR"),("kurlar","ALTIN"),("ziynet_ve_diger","Çeyrek (Yeni)"),("ziynet_ve_diger","Yarım (Yeni)"),("ziynet_ve_diger","Ziynet Lira (Yeni)"),("ziynet_ve_diger","Cumhuriyet"),("ziynet_ve_diger","22 Ayar Bilezik")])'
-      - uses: actions/configure-pages@v5
+          cp index.html style.css vault.js app.js manifest.json sw.js icon.png site/
+          status=$(curl --silent --show-error --location --retry 2 --max-time 30 \
+            --output previous.json --write-out '%{http_code}' "${PAGES_URL%/}/fiyatlar.json?run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          case "$status" in
+            200) ;;
+            404) rm previous.json ;;
+            *) echo "Could not retrieve the published history (HTTP $status)"; exit 1 ;;
+          esac
+          if ! curl --fail --silent --show-error --retry 2 --max-time 30 \
+              https://api.gramhane.com/v1/prices.json -o feed.json; then
+            rm -f feed.json
+          fi
+          python3 scripts/prices.py feed.json previous.json site/fiyatlar.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - uses: actions/deploy-pages@v4
+        id: deployment
