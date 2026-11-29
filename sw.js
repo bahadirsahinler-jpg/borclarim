@@ -1,4 +1,4 @@
-const cacheName = 'borclarim-shell-v6';
+const cacheName = 'borclarim-shell-v7';
 const shell = ['./', './index.html', './style.css', './vault.js', './app.js', './manifest.json', './icon.png'];
 
 self.addEventListener('install', event => {

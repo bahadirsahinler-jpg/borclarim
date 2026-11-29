@@ -178,7 +178,7 @@ function show(destination) {
       const article = document.createElement('article');
       article.innerHTML = `<b>${fmt(left)} ${esc(debt.unit)}</b>
         <p class="muted">${esc(debt.date)} · İlk miktar: ${fmt(debt.amount)} · ${esc(debt.note)}</p>
-        <p>İlk değer: ${tl(debt.amount * debt.initial)}</p>
+        <p>İlk değer: ${tl(positive(debt.originalTL) ? debt.originalTL : debt.amount * debt.initial)}</p>
         <p>Güncel kalan değer: ${tl(value)}</p>
         <p>Kalan borçtaki fiyat farkı: ${tl(value - left * debt.initial)}</p>
         <div class="debt-actions">
@@ -243,10 +243,13 @@ function debtForm(debt) {
       .map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>
     <label>Para birimi<select name="unit" ${hasPayments ? 'disabled' : ''}>${options()}</select></label>
     ${hasPayments ? '<p class="muted">Ödeme kaydı bulunan borcun birimi sabittir.</p>' : ''}
-    <label>Miktar${numberInput('amount')}</label>
+    <label id="tlConversion"><input id="convertFromTL" type="checkbox"> TL tutarından hesapla</label>
+    <label id="unitAmount">Miktar${numberInput('amount')}</label>
+    <label id="originalAmount" hidden>İlk borç tutarı (TL)${numberInput('originalTL', false)}</label>
     <label>Borç tarihi${dateInput()}</label>
     <label>O tarihte birim satış fiyatı (TL)${numberInput('initial')}</label>
     <p class="muted quoteHint"></p>
+    <p class="muted" id="convertedAmount" role="status" hidden></p>
     <label>Not<input name="note"></label>
     <div class="debt-actions">
       <button>Kaydet</button><button type="button" id="cancelDebt">Vazgeç</button>
@@ -259,14 +262,36 @@ function debtForm(debt) {
   }
   bindPrices(form, [['initial', () => form.elements.unit.value]], undefined,
     (unit, date) => debt && unit === debt.unit && date === debt.date ? debt.initial : datedRate(unit, date));
+  const convert = $('convertFromTL');
+  const { unit: unitInput, amount: amountInput, originalTL: originalInput, initial: rateInput } = form.elements;
+  const isConversion = () => unitInput.value !== 'TL' && convert.checked;
+  convert.checked = positive(debt?.originalTL);
+  if (convert.checked) originalInput.value = debt.originalTL;
+
+  function updateConversion() {
+    const converting = isConversion();
+    $('tlConversion').hidden = unitInput.value === 'TL';
+    $('unitAmount').hidden = amountInput.disabled = converting;
+    $('originalAmount').hidden = originalInput.disabled = !converting;
+    originalInput.required = converting;
+    const converted = Number(originalInput.value) / Number(rateInput.value);
+    $('convertedAmount').hidden = !converting;
+    $('convertedAmount').textContent = positive(converted)
+      ? `Hesaplanan borç: ${fmt(converted)} ${unitInput.value}` : 'TL tutarını ve dönüşüm kurunu girin.';
+  }
+
+  form.addEventListener('change', updateConversion);
+  form.addEventListener('input', updateConversion);
+  updateConversion();
   $('cancelDebt').onclick = () => show(page === 'add' ? 'debts' : page);
   form.onsubmit = event => {
     event.preventDefault();
     const f = Object.fromEntries(new FormData(form));
     const person = f.person.trim();
-    const amount = Number(f.amount);
     const unit = hasPayments ? debt.unit : f.unit;
     const initial = unit === 'TL' ? 1 : Number(f.initial);
+    const originalTL = isConversion() ? Number(f.originalTL) : undefined;
+    const amount = isConversion() ? originalTL / initial : Number(f.amount);
     if (!person || !validDate(f.date) || !positive(amount) || !positive(initial) || !positive(amount * initial)) {
       $('message').textContent = 'Kişi adını, tarihi, miktarı ve fiyatı kontrol edin.';
       return;
@@ -282,7 +307,7 @@ function debtForm(debt) {
         return;
       }
     }
-    const updated = { ...debt, ...f, person, unit, amount, initial,
+    const updated = { ...debt, ...f, person, unit, amount, initial, originalTL,
       id: debt?.id ?? crypto.randomUUID(), payments: debt?.payments ?? [] };
     save(data => {
       if (debt) data.debts[index] = updated;
