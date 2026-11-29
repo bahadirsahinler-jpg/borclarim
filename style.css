@@ -2,3 +2,5 @@
 [hidden]{display:none!important}
 button{min-height:44px} button:disabled{opacity:.6} a{color:#e8c77b}
 p, h2, article{overflow-wrap:anywhere} nav{margin:14px 0}
+.debt-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.debt-actions .danger{background:#102135}

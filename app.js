@@ -162,7 +162,7 @@ function show(destination) {
   page = destination;
   $('message').textContent = '';
   totals();
-  if (page === 'add') return addDebt();
+  if (page === 'add') return debtForm();
   if (page === 'rates') return showRates();
   const debts = session.data.debts.filter(debt => page === 'archive' ? !remaining(debt) : remaining(debt));
   const current = rates();
@@ -181,14 +181,24 @@ function show(destination) {
         <p>İlk değer: ${tl(debt.amount * debt.initial)}</p>
         <p>Güncel kalan değer: ${tl(value)}</p>
         <p>Kalan borçtaki fiyat farkı: ${tl(value - left * debt.initial)}</p>
-        ${left ? '<button>Ödeme ekle</button>' : ''}
+        <div class="debt-actions">
+          ${left ? '<button type="button" data-action="pay">Ödeme ekle</button>' : ''}
+          <button type="button" data-action="edit">Düzenle</button>
+          <button type="button" data-action="delete" class="danger">Sil</button>
+        </div>
         <details><summary>Ödeme geçmişi</summary>
         ${debt.payments.map(payment => `<p>${esc(payment.date)}: ${fmt(payment.amount)} ${esc(payment.unit)}
           → ${fmt(payment.deduct)} ${esc(debt.unit)}
           <br><small>İşlem fiyatları: ${tl(payment.fromRate)} / ${tl(payment.toRate)}</small></p>`).join('') || 'Ödeme yok'}
         </details>`;
-      const button = article.querySelector('button');
-      if (button) button.onclick = () => pay(debt);
+      const paymentButton = article.querySelector('[data-action="pay"]');
+      if (paymentButton) paymentButton.onclick = () => pay(debt);
+      article.querySelector('[data-action="edit"]').onclick = () => debtForm(debt);
+      article.querySelector('[data-action="delete"]').onclick = () => {
+        const index = session.data.debts.indexOf(debt);
+        if (index < 0 || !confirm(`${debt.person} · ${fmt(debt.amount)} ${debt.unit} borcu ve varsa ödeme geçmişi kalıcı olarak silinsin mi?`)) return;
+        save(data => data.debts.splice(index, 1), page, 'Borç silindi.');
+      };
       section.append(article);
     }
     $('main').append(section);
@@ -205,12 +215,12 @@ function datedRate(unit, date) {
   return market?.history[date]?.[unit];
 }
 
-function bindPrices(form, fields, sameUnit = () => false) {
+function bindPrices(form, fields, sameUnit = () => false, quote = datedRate) {
   function update() {
     for (const [name, getUnit] of fields) {
       const input = form.elements[name];
       const unit = getUnit();
-      input.value = datedRate(unit, form.elements.date.value) || '';
+      input.value = quote(unit, form.elements.date.value) || '';
       input.readOnly = unit === 'TL';
       input.required = !sameUnit();
     }
@@ -223,30 +233,61 @@ function bindPrices(form, fields, sameUnit = () => false) {
   update();
 }
 
-function addDebt() {
-  $('main').innerHTML = `<section><h2>Yeni borç</h2><form id="addform">
+function debtForm(debt) {
+  const index = debt ? session.data.debts.indexOf(debt) : -1;
+  const hasPayments = Boolean(debt?.payments.length);
+  $('message').textContent = '';
+  $('main').innerHTML = `<section><h2>${debt ? 'Borcu düzenle' : 'Yeni borç'}</h2><form id="addform">
     <label>Kişi adı<input name="person" required list="people"></label>
     <datalist id="people">${[...new Set(session.data.debts.map(debt => debt.person))]
       .map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>
-    <label>Para birimi<select name="unit">${options()}</select></label>
+    <label>Para birimi<select name="unit" ${hasPayments ? 'disabled' : ''}>${options()}</select></label>
+    ${hasPayments ? '<p class="muted">Ödeme kaydı bulunan borcun birimi sabittir.</p>' : ''}
     <label>Miktar${numberInput('amount')}</label>
     <label>Borç tarihi${dateInput()}</label>
     <label>O tarihte birim satış fiyatı (TL)${numberInput('initial')}</label>
     <p class="muted quoteHint"></p>
-    <label>Not<input name="note"></label><button>Kaydet</button></form></section>`;
+    <label>Not<input name="note"></label>
+    <div class="debt-actions">
+      <button>Kaydet</button><button type="button" id="cancelDebt">Vazgeç</button>
+    </div></form></section>`;
   const form = $('addform');
-  bindPrices(form, [['initial', () => form.elements.unit.value]]);
+  if (debt) {
+    for (const field of ['person', 'unit', 'amount', 'date', 'note']) {
+      form.elements[field].value = debt[field] ?? '';
+    }
+  }
+  bindPrices(form, [['initial', () => form.elements.unit.value]], undefined,
+    (unit, date) => debt && unit === debt.unit && date === debt.date ? debt.initial : datedRate(unit, date));
+  $('cancelDebt').onclick = () => show(page === 'add' ? 'debts' : page);
   form.onsubmit = event => {
     event.preventDefault();
     const f = Object.fromEntries(new FormData(form));
     const person = f.person.trim();
     const amount = Number(f.amount);
-    const initial = f.unit === 'TL' ? 1 : Number(f.initial);
+    const unit = hasPayments ? debt.unit : f.unit;
+    const initial = unit === 'TL' ? 1 : Number(f.initial);
     if (!person || !validDate(f.date) || !positive(amount) || !positive(initial) || !positive(amount * initial)) {
       $('message').textContent = 'Kişi adını, tarihi, miktarı ve fiyatı kontrol edin.';
       return;
     }
-    save(data => data.debts.push({ ...f, person, amount, initial, id: crypto.randomUUID(), payments: [] }), 'debts');
+    if (hasPayments) {
+      const paid = debt.payments.reduce((sum, payment) => sum + payment.deduct, 0);
+      if (amount < paid - epsilon) {
+        $('message').textContent = `Borç miktarı ödenen ${fmt(paid)} ${unit} tutarından az olamaz.`;
+        return;
+      }
+      if (debt.payments.some(payment => validDate(payment.date) && payment.date < f.date)) {
+        $('message').textContent = 'Borç tarihi, ilk ödeme tarihinden sonra olamaz.';
+        return;
+      }
+    }
+    const updated = { ...debt, ...f, person, unit, amount, initial,
+      id: debt?.id ?? crypto.randomUUID(), payments: debt?.payments ?? [] };
+    save(data => {
+      if (debt) data.debts[index] = updated;
+      else data.debts.push(updated);
+    }, remaining(updated) ? 'debts' : 'archive', debt ? 'Borç güncellendi.' : 'Kaydedildi.');
   };
 }
 
